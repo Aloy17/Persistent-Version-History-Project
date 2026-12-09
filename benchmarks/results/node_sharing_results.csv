@@ -1,0 +1,13 @@
+config_size,insertion_order,operation,source_reachable_nodes,result_reachable_nodes,new_nodes_created,tree_height_h,theoretical_max_h_plus_1
+100,shuffled,update_existing,100,100,4,10,11
+100,shuffled,branch_no_update,100,100,0,10,11
+100,sorted,update_existing,100,100,51,99,100
+100,sorted,branch_no_update,100,100,0,99,100
+250,shuffled,update_existing,250,250,8,15,16
+250,shuffled,branch_no_update,250,250,0,15,16
+250,sorted,update_existing,250,250,126,249,250
+250,sorted,branch_no_update,250,250,0,249,250
+500,shuffled,update_existing,500,500,8,16,17
+500,shuffled,branch_no_update,500,500,0,16,17
+500,sorted,update_existing,500,500,251,499,500
+500,sorted,branch_no_update,500,500,0,499,500

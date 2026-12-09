@@ -1,0 +1,13 @@
+config_size,insertion_order,approach,versions_retained,current_memory_kib,peak_memory_kib
+100,shuffled,FullCopyStore,101,337.885,337.924
+100,shuffled,PersistentBSTStore,101,60.83,60.916
+100,sorted,FullCopyStore,101,337.885,337.924
+100,sorted,PersistentBSTStore,101,538.174,538.26
+250,shuffled,FullCopyStore,101,658.244,658.283
+250,shuffled,PersistentBSTStore,101,116.689,116.775
+250,sorted,FullCopyStore,101,658.244,658.283
+250,sorted,PersistentBSTStore,101,1315.127,1315.213
+500,shuffled,FullCopyStore,101,1297.385,1297.424
+500,shuffled,PersistentBSTStore,101,142.08,142.166
+500,sorted,FullCopyStore,101,1297.385,1297.424
+500,sorted,PersistentBSTStore,101,2610.049,2610.135

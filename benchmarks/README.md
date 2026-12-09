@@ -38,6 +38,16 @@ The script prints summary tables to the terminal and writes three CSV files into
 3. **New BST Nodes (`node_sharing_results.csv`):**  
    Uses Python object identity (`id(node)`) without modifying `src/persistent_bst.py` to count nodes reachable from the updated root that were not present in the source root. For an update, this equals the copied search path (at most $h + 1$ nodes). For a branch without an update, `0` new nodes are created. This measures newly allocated nodes for one operation, not total nodes retained across all historical versions.
 
+## Benchmark Environment
+
+- **Python Version (logged at runtime):** `Python 3.13.14`
+- **Host Environment (retrospectively recorded on the same machine during the same session, 2026-12-09):**
+  - **Operating System:** `macOS 27.2.1` (Build `26B131`)
+  - **Architecture:** `arm64`
+  - **Processor:** `Apple M5`
+  - **Installed Memory:** `16 GiB` (`17,179,869,184` bytes)
+  - *Note:* `run_benchmarks.py` prints the Python version during execution, whereas OS, CPU, and RAM details were recorded retrospectively on the same host and are not stored in the CSV files.
+
 ## Important Notes and Limitations
 
 - **Constant-factor differences:** Python's `dict` and `dict.copy()` are implemented in optimized C, whereas `PersistentBSTStore` traverses and allocates frozen dataclass nodes in Python. Consequently, measured runtime for smaller configurations or skewed trees may favour `FullCopyStore` even where asymptotic complexity differs.

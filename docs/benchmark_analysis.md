@@ -78,7 +78,17 @@ Because `PersistentBSTStore` uses an ordinary unbalanced BST, its performance de
 
 ## 4. Experimental Methodology
 
-All benchmarks were executed on **Python 3.13.14** using `benchmarks/run_benchmarks.py` across three configuration sizes (**100**, **250**, and **500** keys) and two key insertion orders:
+All benchmarks were executed on **Python 3.13.14** (recorded directly in the benchmark run output) using `benchmarks/run_benchmarks.py` across three configuration sizes (**100**, **250**, and **500** keys) and two key insertion orders:
+
+### Benchmark Environment
+
+- **Python Version (logged at runtime):** `Python 3.13.14`
+- **Host Environment (retrospectively recorded on the same machine during the same session, 2026-12-09):**
+  - **Operating System:** `macOS 27.2.1` (Build `26B131`)
+  - **Architecture:** `arm64`
+  - **Processor:** `Apple M5`
+  - **Installed Memory:** `16 GiB` (`17,179,869,184` bytes)
+  - *Limitation:* `run_benchmarks.py` logged only the Python version directly at runtime; OS, CPU, and RAM details were inspected retrospectively on the same host rather than recorded inside the CSV files.
 
 - **Deterministic shuffled order (`shuffled`):** Keys shuffled using `random.Random(42)`. This is not guaranteed balanced in general, but for this experiment's key set it produced compact trees of height 10, 15, and 16.
 - **Sorted order (`sorted`):** Keys inserted in ascending alphabetical order, intentionally producing maximally skewed trees ($h = n - 1$).

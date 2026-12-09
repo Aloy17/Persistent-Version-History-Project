@@ -20,10 +20,10 @@ Design and maintain a **versioned key-value configuration store** where each upd
 
 ### 1.3 Input Format
 
-- **Keys:** Comparable identifiers (for example, strings such as `"host"`, `"port"`, `"timeout"`).
+- **Keys:** Strings (for example, `"host"`, `"port"`, `"timeout"`), compared using standard lexicographical ordering (`<`, `>`, `==`).
 - **Values:** Configuration values associated with keys (for example, strings, integers, booleans, or `None`).
 - **Version Identifiers:** Non-negative integers assigned sequentially (`0, 1, 2, ...`) as versions are created.
-- **Initial Configuration (optional):** A collection of `(key, value)` pairs or a Python dictionary used to populate the initial version.
+- **Initial Configuration (optional):** An optional Python dictionary or mapping of string keys to values used to populate the initial version.
 
 ### 1.4 Output Format
 
@@ -35,7 +35,7 @@ Design and maintain a **versioned key-value configuration store** where each upd
 
 1. Keys within a configuration are mutually comparable using standard ordering operators (`<`, `>`, `==`).
 2. Keys are unique within any single version; updating an existing key replaces its value in the new version only.
-3. Configuration values themselves are not mutated in place by external callers after insertion.
+3. Values are treated as immutable after insertion. Callers must not mutate mutable values through references returned by `read()` or `retrieve()`. In particular, `retrieve()` returns a shallow dictionary copy rather than a deep copy, and the implementation does not independently protect nested mutable values from external mutation.
 4. Operations execute sequentially in a single-threaded environment.
 5. Version identifiers are generated monotonically starting from `0`.
 
@@ -110,45 +110,59 @@ Because every version owns a completely independent dictionary, old versions are
 ### 3.2 Pseudocode
 
 ```text
-FUNCTION create_version(store, initial_config):
-    new_dict = empty dictionary
-    IF initial_config is not None:
-        FOR each (key, value) in initial_config:
-            new_dict[key] = value
-    new_id = length of store
-    store[new_id] = new_dict
+FUNCTION create_version(initial_config=None):
+    IF initial_config is None:
+        new_config = empty dictionary
+    ELSE:
+        new_config = shallow copy of initial_config
+    version_id = next_version_id
+    versions[version_id] = new_config
+    next_version_id = next_version_id + 1
+    RETURN version_id
+```
+
+```text
+FUNCTION update(version_id, key, value):
+    IF version_id not in versions:
+        RAISE KeyError("Invalid version ID")
+    base_config = versions[version_id]
+    new_config = shallow copy of base_config
+    new_config[key] = value
+    new_id = next_version_id
+    versions[new_id] = new_config
+    next_version_id = next_version_id + 1
     RETURN new_id
 ```
 
 ```text
-FUNCTION update(store, version_id, key, value):
-    IF version_id not in store:
+FUNCTION branch(source_version_id, key=None, value=None):
+    IF source_version_id not in versions:
         RAISE KeyError("Invalid version ID")
-    base_dict = store[version_id]
-    new_dict = shallow copy of base_dict
-    new_dict[key] = value
-    new_id = length of store
-    store[new_id] = new_dict
-    RETURN new_id
-```
-
-```text
-FUNCTION retrieve(store, version_id):
-    IF version_id not in store:
-        RAISE KeyError("Invalid version ID")
-    RETURN shallow copy of store[version_id]
-```
-
-```text
-FUNCTION branch(store, source_version_id, key=None, value=None):
-    IF source_version_id not in store:
-        RAISE KeyError("Invalid version ID")
-    new_dict = shallow copy of store[source_version_id]
+    base_config = versions[source_version_id]
+    new_config = shallow copy of base_config
     IF key is not None:
-        new_dict[key] = value
-    new_id = length of store
-    store[new_id] = new_dict
+        new_config[key] = value
+    new_id = next_version_id
+    versions[new_id] = new_config
+    next_version_id = next_version_id + 1
     RETURN new_id
+```
+
+```text
+FUNCTION read(version_id, key):
+    IF version_id not in versions:
+        RAISE KeyError("Invalid version ID")
+    config = versions[version_id]
+    IF key not in config:
+        RAISE KeyError("Key not found in version")
+    RETURN config[key]
+```
+
+```text
+FUNCTION retrieve(version_id):
+    IF version_id not in versions:
+        RAISE KeyError("Invalid version ID")
+    RETURN shallow copy of versions[version_id]
 ```
 
 ### 3.3 Complexity Analysis (Approach A)
@@ -176,16 +190,72 @@ Let $n$ be the number of keys in the base version:
 ### 4.2 Pseudocode
 
 ```text
-RECORD Node:
+RECORD Node (immutable):
     key
     value
-    left   # Node or None
-    right  # Node or None
+    left = None
+    right = None
 ```
 
 ```text
-FUNCTION search_node(node, key):
-    current = node
+FUNCTION _update_node(node, key, value):
+    IF node is None:
+        RETURN new Node(key, value, None, None)
+
+    IF key == node.key:
+        RETURN new Node(key, value, node.left, node.right)
+    ELSE IF key < node.key:
+        new_left = _update_node(node.left, key, value)
+        RETURN new Node(node.key, node.value, new_left, node.right)
+    ELSE:
+        new_right = _update_node(node.right, key, value)
+        RETURN new Node(node.key, node.value, node.left, new_right)
+```
+
+```text
+FUNCTION create_version(initial_config=None):
+    root = None
+    IF initial_config is not None:
+        FOR each (key, value) in initial_config:
+            root = _update_node(root, key, value)
+    version_id = next_version_id
+    versions[version_id] = root
+    next_version_id = next_version_id + 1
+    RETURN version_id
+```
+
+```text
+FUNCTION update(version_id, key, value):
+    IF version_id not in versions:
+        RAISE KeyError("Invalid version ID")
+    root = versions[version_id]
+    new_root = _update_node(root, key, value)
+    new_id = next_version_id
+    versions[new_id] = new_root
+    next_version_id = next_version_id + 1
+    RETURN new_id
+```
+
+```text
+FUNCTION branch(source_version_id, key=None, value=None):
+    IF source_version_id not in versions:
+        RAISE KeyError("Invalid version ID")
+    source_root = versions[source_version_id]
+    IF key is None:
+        new_root = source_root
+    ELSE:
+        new_root = _update_node(source_root, key, value)
+    new_id = next_version_id
+    versions[new_id] = new_root
+    next_version_id = next_version_id + 1
+    RETURN new_id
+```
+
+```text
+FUNCTION read(version_id, key):
+    IF version_id not in versions:
+        RAISE KeyError("Invalid version ID")
+    current = versions[version_id]
     WHILE current is not None:
         IF key == current.key:
             RETURN current.value
@@ -193,45 +263,25 @@ FUNCTION search_node(node, key):
             current = current.left
         ELSE:
             current = current.right
-    RAISE KeyError("Key not found")
+    RAISE KeyError("Key not found in version")
 ```
 
 ```text
-FUNCTION update_node(node, key, value):
-    IF node is None:
-        RETURN new Node(key, value, None, None)
-
-    IF key == node.key:
-        RETURN new Node(key, value, node.left, node.right)
-    ELSE IF key < node.key:
-        new_left = update_node(node.left, key, value)
-        RETURN new Node(node.key, node.value, new_left, node.right)
-    ELSE:
-        new_right = update_node(node.right, key, value)
-        RETURN new Node(node.key, node.value, node.left, new_right)
-```
-
-```text
-FUNCTION create_version(roots, initial_config):
-    root = None
-    IF initial_config is not None:
-        FOR each (key, value) in initial_config:
-            root = update_node(root, key, value)
-    new_id = length of roots
-    roots[new_id] = root
-    RETURN new_id
-```
-
-```text
-FUNCTION branch(roots, source_version_id, key=None, value=None):
-    IF source_version_id not in roots:
+FUNCTION retrieve(version_id):
+    IF version_id not in versions:
         RAISE KeyError("Invalid version ID")
-    new_root = roots[source_version_id]
-    IF key is not None:
-        new_root = update_node(new_root, key, value)
-    new_id = length of roots
-    roots[new_id] = new_root
-    RETURN new_id
+    root = versions[version_id]
+    result = empty dictionary
+    stack = empty list
+    current = root
+    WHILE current is not None OR stack is not empty:
+        WHILE current is not None:
+            stack.append(current)
+            current = current.left
+        current = stack.pop()
+        result[current.key] = current.value
+        current = current.right
+    RETURN result
 ```
 
 ### 4.3 Complexity Analysis (Approach B)
@@ -252,11 +302,34 @@ Let $n$ be the number of keys in the version and $h$ be the height of that versi
 - **Retrieve a full version:** $O(n)$ time and $O(n)$ auxiliary space to traverse all $n$ nodes and build a dictionary.
 
 **Important Note on BST Height ($h$):**  
-We do **not** claim $O(\log n)$ unconditionally. An ordinary (unbalanced) BST does not automatically rebalance itself. If keys are inserted in sorted or reverse-sorted order, the tree becomes skewed and $h$ can equal $n$, making search and update $O(n)$ in the worst case. When keys are inserted in a roughly random or balanced order, $h$ is typically $O(\log n)$, which is much smaller than $n$.
+We do **not** claim $O(\log n)$ unconditionally. An ordinary (unbalanced) BST does not automatically rebalance itself. If keys are inserted in sorted or reverse-sorted order, the tree becomes skewed and its height reaches $h = n - 1$ (measured in edges), making search and update $O(n)$ in the worst case. When keys are inserted in an order that keeps the tree reasonably balanced, $h$ is $O(\log n)$, which is much smaller than $n$.
 
 ---
 
-## 5. Algorithm Comparison
+## 5. Correctness Reasoning
+
+### 5.1 Full-Copy Baseline (`FullCopyStore`)
+
+1. **Separate copy on update:** `update(version_id, key, value)` calls `base_config.copy()` to allocate a brand-new dictionary before writing `new_config[key] = value`.
+2. **Original dictionary untouched:** Because `new_config` is a distinct dictionary object stored under `next_version_id`, the dictionary stored at `versions[version_id]` is never mutated. Similarly, `retrieve(version_id)` returns a shallow `config.copy()`, preventing external callers from mutating the stored key-value mapping (assuming values themselves are not mutated in place, per Section 1.5).
+3. **Branch independence:** `branch(source_version_id, key, value)` also copies `versions[source_version_id]` into a separate dictionary. Subsequent updates to one branch only copy and modify that branch's dictionary, never affecting the source version or sibling branches.
+
+### 5.2 Persistent BST (`PersistentBSTStore`)
+
+1. **BST ordering invariant preserved:** `_update_node(node, key, value)` descends left only when `key < node.key` and right only when `key > node.key`. When `key == node.key`, it replaces the value in a new node with the same `left` and `right` subtrees; when `node is None`, it creates a leaf `Node(key, value)`. By structural induction, every node in the returned tree has strictly smaller keys in its left subtree and strictly larger keys in its right subtree.
+2. **Only affected path recreated:** At each recursion level, `_update_node` allocates exactly one new `Node` for the visited node on the root-to-target search path.
+3. **Safe subtree sharing via immutability:** When descending left, the newly created parent reuses `node.right` directly; when descending right, it reuses `node.left` directly. Because `Node` is decorated with `@dataclass(frozen=True)`, no code can reassign `key`, `value`, `left`, or `right` on an existing node, so sharing subtrees across versions cannot introduce side effects.
+4. **New version root without altering old roots:** `update` stores `new_root` under a fresh `next_version_id` in `versions`, leaving `versions[version_id]` pointing to the untouched original root.
+5. **Safe no-update branching:** When `branch(source_version_id)` is called with `key=None`, it stores `source_root` under a new version ID. Because `source_root` and all its descendants are immutable, any future update on either the source or the branch will create a new path of nodes without altering the shared root.
+
+### 5.3 Why These Guarantees Establish Persistence and Independence
+
+- **Historical-version preservation:** Under the stated value-immutability assumption (Section 1.5), every version ID in `versions` maps to a version mapping or BST structure that is never mutated in place—either a shallow-copied `dict` (`FullCopyStore`) or an immutable BST root (`PersistentBSTStore`). Therefore, every previously created version's key-value mapping and tree structure remain readable and intact forever.
+- **Branch independence:** Branching creates a new version ID whose state is either a fresh shallow dictionary copy (`FullCopyStore`) or an immutable root (`PersistentBSTStore`). Updates on one branch never propagate to the ancestor or any sibling branch.
+
+---
+
+## 6. Algorithm Comparison
 
 | Aspect | Approach A: Full-Copy Baseline | Approach B: Persistent BST (Path Copying) |
 | :--- | :--- | :--- |
@@ -280,7 +353,7 @@ We do **not** claim $O(\log n)$ unconditionally. An ordinary (unbalanced) BST do
 
 ---
 
-## 6. Design Decisions
+## 7. Design Decisions
 
 1. **Python 3.13:** Chosen for clean, readable syntax, built-in `tracemalloc` for memory measurement, `time`/`statistics` for benchmarking, and `pytest`/`matplotlib` support.
 2. **Dictionary Copying as Baseline (Approach A):** Python's `dict` is the most natural, idiomatic way a developer would store key-value configurations without persistence. Using `dict.copy()` provides an honest, high-speed baseline to measure the real trade-offs of persistence.

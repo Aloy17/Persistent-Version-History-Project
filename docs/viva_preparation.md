@@ -67,15 +67,15 @@ Because `PersistentBSTStore` uses an ordinary (unbalanced) BST, inserting keys i
 - **What does tree height mean?**  
   The longest path (in edges) from the root to a leaf. In our measurements, 500 `shuffled` keys produced height **16**, while 500 `sorted` keys produced height **499** ($n - 1$).
 - **Why is the persistent BST slow for sorted insertion?**  
-  With height $h = 499$, `update_existing` must traverse and copy **251** nodes (`82.404 us` at 500 keys) instead of **8** nodes (`2.492 us` for 500 `shuffled`), and `create_version` degrades to $O(k^2)$ (`36,347.113 us` at 500 `sorted` vs. `1,536.887 us` at 500 `shuffled`).
+  With height $h = 499$, `update_existing` must traverse and copy **251** nodes (`80.811 us` at 500 keys) instead of **8** nodes (`2.521 us` for 500 `shuffled`), and `create_version` degrades to $O(k^2)$ (`36,377.281 us` at 500 `sorted` vs. `1,536.841 us` at 500 `shuffled`).
 - **Why can the dictionary implementation be faster despite its copying?**  
-  Python's `dict` and `dict.copy()` are implemented in optimized C, whereas `PersistentBSTStore` runs recursive Python calls and allocates frozen dataclass objects. At 500 `shuffled` keys, `FullCopyStore` updates in `0.518 us` vs. `2.492 us` for `PersistentBSTStore`.
+  Python's `dict` and `dict.copy()` are implemented in optimized C, whereas `PersistentBSTStore` runs recursive Python calls and allocates frozen dataclass objects. At 500 `shuffled` keys, `FullCopyStore` updates in `0.474 us` vs. `2.521 us` for `PersistentBSTStore`.
 - **Why does structural sharing reduce memory?**  
   When the tree is compact, each update creates only $O(h)$ new nodes and reuses the rest. Across 101 retained versions at 500 `shuffled` keys, `PersistentBSTStore` uses **142.080 KiB** vs. **1,297.385 KiB** for `FullCopyStore` (a **9.13×** reduction). However, at 500 `sorted` keys, copying 251 Python `Node` objects per version uses **2,610.049 KiB**, exceeding `FullCopyStore`.
 - **What does `tracemalloc` measure?**  
   Python's traced heap memory allocations (in KiB), not total operating-system process memory (RSS).
 - **What do the measured results actually demonstrate?**  
-  Path-copying persistence dramatically reduces memory when tree height is small and makes no-update branching `O(1)` (`0.082–0.091 us`, `0` new nodes), but an unbalanced BST loses its advantage when skewed and Python-level node allocation has higher constant factors than C-level `dict.copy()` at small sizes.
+  Path-copying persistence dramatically reduces memory when tree height is small and makes no-update branching `O(1)` (`0.050–0.056 us`, `0` new nodes), but an unbalanced BST loses its advantage when skewed and Python-level node allocation has higher constant factors than C-level `dict.copy()` at small sizes.
 
 ---
 
@@ -111,7 +111,7 @@ Because `PersistentBSTStore` uses an ordinary (unbalanced) BST, inserting keys i
     A: Both stores raise `KeyError` with a clear message.
 15. **Q: How did you verify that `PersistentBSTStore` is bug-free?**  
     A: With 48 pytest tests: unit tests for both stores, explicit subtree-sharing (`is`) and `FrozenInstanceError` checks, edge cases, and a 150-operation deterministic randomized oracle comparison against `FullCopyStore`.
-16. **Q: Why is `FullCopyStore` faster at `update_existing` for 500 shuffled keys (`0.518 us` vs. `2.492 us`)?**  
+16. **Q: Why is `FullCopyStore` faster at `update_existing` for 500 shuffled keys (`0.474 us` vs. `2.521 us`)?**
     A: Because Python's `dict.copy()` is implemented in optimized C, while our BST allocates frozen dataclass nodes in Python.
 17. **Q: When does `PersistentBSTStore` beat `FullCopyStore` in memory?**  
     A: When tree height is compact and many versions are retained: at 500 shuffled keys across 101 versions, `PersistentBSTStore` uses `142.080 KiB` vs. `1,297.385 KiB` for `FullCopyStore`.
@@ -132,7 +132,7 @@ Because `PersistentBSTStore` uses an ordinary (unbalanced) BST, inserting keys i
 >
 > I verified correctness with 48 `pytest` tests, including an oracle comparison across 150 deterministic randomized operations and explicit memory-identity tests proving subtree sharing. Then I benchmarked both stores across 100, 250, and 500 keys in both shuffled and sorted insertion orders.
 >
-> The results show a clear trade-off rather than a universal winner. For 500 shuffled keys across 101 retained versions, `PersistentBSTStore` used **142.080 KiB** compared to **1,297.385 KiB** for `FullCopyStore`—over 9× less memory—and no-update branching took **0.084 microseconds**. However, for single updates at 500 shuffled keys, `FullCopyStore` was faster (**0.518 microseconds** vs. **2.492 microseconds**) because `dict.copy()` runs in optimized C. And when 500 keys were inserted in sorted order, the unbalanced BST skewed to height 499, making updates take **82.404 microseconds** and memory rise to **2,610.049 KiB**. This demonstrates both the power of structural sharing and why balancing is important in production persistent trees."
+> The results show a clear trade-off rather than a universal winner. For 500 shuffled keys across 101 retained versions, `PersistentBSTStore` used **142.080 KiB** compared to **1,297.385 KiB** for `FullCopyStore`—over 9× less memory—and no-update branching took **0.050 microseconds**. However, for single updates at 500 shuffled keys, `FullCopyStore` was faster (**0.474 microseconds** vs. **2.521 microseconds**) because `dict.copy()` runs in optimized C. And when 500 keys were inserted in sorted order, the unbalanced BST skewed to height 499, making updates take **80.811 microseconds** and memory rise to **2,610.049 KiB**. This demonstrates both the power of structural sharing and why balancing is important in production persistent trees."
 
 ---
 

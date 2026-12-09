@@ -42,26 +42,7 @@ def build_initial_config(size, order):
     return {key: f"val_{idx}" for idx, key in enumerate(ordered_keys)}
 
 
-def _measure_batched(setup_batch, run_op, ops_per_batch):
-    """Warm up, time batches of ops_per_batch, and return median us/op."""
-    total_batches = WARMUP_BATCHES + MEASUREMENT_BATCHES
-    batch_avgs_us = []
-
-    for batch_idx in range(total_batches):
-        state = setup_batch()
-        start = time.perf_counter()
-        for op_idx in range(ops_per_batch):
-            run_op(state, op_idx)
-        end = time.perf_counter()
-
-        if batch_idx >= WARMUP_BATCHES:
-            avg_us = ((end - start) / ops_per_batch) * 1_000_000.0
-            batch_avgs_us.append(avg_us)
-
-    return statistics.median(batch_avgs_us)
-
-
-def _verify_workload_equivalence(initial_config, existing_key, new_key):
+def verify_workload_equivalence(initial_config, existing_key, new_key):
     """Verify both stores produce identical results for all 7 operations."""
     full = FullCopyStore()
     bst = PersistentBSTStore()
@@ -71,7 +52,7 @@ def _verify_workload_equivalence(initial_config, existing_key, new_key):
     assert vf0 == vb0 == 0
     assert full.retrieve(vf0) == bst.retrieve(vb0) == initial_config
 
-    checks = [
+    pairs = [
         (
             full.update(vf0, existing_key, "updated_value"),
             bst.update(vb0, existing_key, "updated_value"),
@@ -86,12 +67,92 @@ def _verify_workload_equivalence(initial_config, existing_key, new_key):
             bst.branch(vb0, existing_key, "branched_value"),
         ),
     ]
-    for vid_f, vid_b in checks:
+    for vid_f, vid_b in pairs:
         assert vid_f == vid_b
         assert full.retrieve(vid_f) == bst.retrieve(vid_b)
 
     assert full.read(vf0, existing_key) == bst.read(vb0, existing_key)
     assert full.retrieve(vf0) == bst.retrieve(vb0) == initial_config
+
+
+def time_single_batch(
+    store_cls,
+    initial_config,
+    operation_name,
+    existing_key,
+    new_key,
+    ops_per_batch,
+):
+    """Prepare a fresh store outside timing, run one batch, return avg us."""
+    if operation_name == "create_version":
+        stores = [store_cls() for _ in range(ops_per_batch)]
+        start = time.perf_counter()
+        for store in stores:
+            store.create_version(initial_config)
+        end = time.perf_counter()
+        return ((end - start) / ops_per_batch) * 1_000_000.0
+
+    store = store_cls()
+    v0 = store.create_version(initial_config)
+
+    start = time.perf_counter()
+    if operation_name == "update_existing":
+        for _ in range(ops_per_batch):
+            store.update(v0, existing_key, "updated_value")
+    elif operation_name == "insert_new":
+        for _ in range(ops_per_batch):
+            store.update(v0, new_key, "new_value")
+    elif operation_name == "branch_no_update":
+        for _ in range(ops_per_batch):
+            store.branch(v0)
+    elif operation_name == "branch_with_update":
+        for _ in range(ops_per_batch):
+            store.branch(v0, existing_key, "branched_value")
+    elif operation_name == "read_existing":
+        for _ in range(ops_per_batch):
+            store.read(v0, existing_key)
+    elif operation_name == "retrieve_all":
+        for _ in range(ops_per_batch):
+            store.retrieve(v0)
+    else:
+        raise ValueError(f"Unknown operation: {operation_name}")
+    end = time.perf_counter()
+
+    return ((end - start) / ops_per_batch) * 1_000_000.0
+
+
+def measure_operation_median_us(
+    store_cls,
+    initial_config,
+    operation_name,
+    existing_key,
+    new_key,
+    ops_per_batch,
+):
+    """Run warm-up and measurement batches, returning the median us/op."""
+    for _ in range(WARMUP_BATCHES):
+        time_single_batch(
+            store_cls,
+            initial_config,
+            operation_name,
+            existing_key,
+            new_key,
+            ops_per_batch,
+        )
+
+    batch_averages = []
+    for _ in range(MEASUREMENT_BATCHES):
+        avg_us = time_single_batch(
+            store_cls,
+            initial_config,
+            operation_name,
+            existing_key,
+            new_key,
+            ops_per_batch,
+        )
+        batch_averages.append(avg_us)
+
+    return statistics.median(batch_averages)
 
 
 def benchmark_runtime_for_case(size, order, initial_config):
@@ -100,92 +161,32 @@ def benchmark_runtime_for_case(size, order, initial_config):
     existing_key = sorted_keys[size // 2]
     new_key = "key_extra_new"
 
-    _verify_workload_equivalence(initial_config, existing_key, new_key)
+    verify_workload_equivalence(initial_config, existing_key, new_key)
 
-    rows = []
-    stores_spec = [
-        ("FullCopyStore", FullCopyStore),
-        ("PersistentBSTStore", PersistentBSTStore),
+    operations = [
+        ("create_version", CREATE_OPS_PER_BATCH),
+        ("update_existing", STANDARD_OPS_PER_BATCH),
+        ("insert_new", STANDARD_OPS_PER_BATCH),
+        ("branch_no_update", STANDARD_OPS_PER_BATCH),
+        ("branch_with_update", STANDARD_OPS_PER_BATCH),
+        ("read_existing", STANDARD_OPS_PER_BATCH),
+        ("retrieve_all", STANDARD_OPS_PER_BATCH),
     ]
 
-    for approach_name, store_cls in stores_spec:
-        def setup_create(cls=store_cls):
-            return [cls() for _ in range(CREATE_OPS_PER_BATCH)]
-
-        def run_create(stores, idx):
-            stores[idx].create_version(initial_config)
-
-        def setup_with_v0(cls=store_cls):
-            store = cls()
-            v0 = store.create_version(initial_config)
-            return (store, v0)
-
-        def run_update_existing(state, _idx):
-            store, v0 = state
-            store.update(v0, existing_key, "updated_value")
-
-        def run_insert_new(state, _idx):
-            store, v0 = state
-            store.update(v0, new_key, "new_value")
-
-        def run_branch_no_update(state, _idx):
-            store, v0 = state
-            store.branch(v0)
-
-        def run_branch_with_update(state, _idx):
-            store, v0 = state
-            store.branch(v0, existing_key, "branched_value")
-
-        def run_read_existing(state, _idx):
-            store, v0 = state
-            store.read(v0, existing_key)
-
-        def run_retrieve_all(state, _idx):
-            store, v0 = state
-            store.retrieve(v0)
-
-        operations = [
-            ("create_version", setup_create, run_create, CREATE_OPS_PER_BATCH),
-            (
-                "update_existing",
-                setup_with_v0,
-                run_update_existing,
-                STANDARD_OPS_PER_BATCH,
-            ),
-            (
-                "insert_new",
-                setup_with_v0,
-                run_insert_new,
-                STANDARD_OPS_PER_BATCH,
-            ),
-            (
-                "branch_no_update",
-                setup_with_v0,
-                run_branch_no_update,
-                STANDARD_OPS_PER_BATCH,
-            ),
-            (
-                "branch_with_update",
-                setup_with_v0,
-                run_branch_with_update,
-                STANDARD_OPS_PER_BATCH,
-            ),
-            (
-                "read_existing",
-                setup_with_v0,
-                run_read_existing,
-                STANDARD_OPS_PER_BATCH,
-            ),
-            (
-                "retrieve_all",
-                setup_with_v0,
-                run_retrieve_all,
-                STANDARD_OPS_PER_BATCH,
-            ),
-        ]
-
-        for op_name, setup_fn, run_fn, ops_per_batch in operations:
-            median_us = _measure_batched(setup_fn, run_fn, ops_per_batch)
+    rows = []
+    for approach_name, store_cls in [
+        ("FullCopyStore", FullCopyStore),
+        ("PersistentBSTStore", PersistentBSTStore),
+    ]:
+        for op_name, ops_per_batch in operations:
+            median_us = measure_operation_median_us(
+                store_cls,
+                initial_config,
+                op_name,
+                existing_key,
+                new_key,
+                ops_per_batch,
+            )
             rows.append(
                 {
                     "config_size": size,
@@ -249,7 +250,7 @@ def benchmark_memory_for_case(size, order, initial_config):
     return rows
 
 
-def _collect_node_ids(root):
+def collect_node_ids(root):
     """Return a set of object IDs for all nodes reachable from root."""
     if root is None:
         return set()
@@ -265,7 +266,7 @@ def _collect_node_ids(root):
     return ids
 
 
-def _tree_height(root):
+def tree_height(root):
     """Return the height of the BST in edges (-1 for empty, 0 for 1 node)."""
     if root is None:
         return -1
@@ -290,14 +291,13 @@ def benchmark_node_sharing_for_case(size, order, initial_config):
     store = PersistentBSTStore()
     v0 = store.create_version(initial_config)
     source_root = store.versions[v0]
-    source_ids = _collect_node_ids(source_root)
-    height = _tree_height(source_root)
+    source_ids = collect_node_ids(source_root)
+    height = tree_height(source_root)
     theoretical_max = height + 1
 
     # Operation 1: update an existing key
     v_upd = store.update(v0, target_key, "updated")
-    upd_root = store.versions[v_upd]
-    upd_ids = _collect_node_ids(upd_root)
+    upd_ids = collect_node_ids(store.versions[v_upd])
     new_on_update = len(upd_ids - source_ids)
 
     assert new_on_update > 0
@@ -305,8 +305,7 @@ def benchmark_node_sharing_for_case(size, order, initial_config):
 
     # Operation 2: branch without update
     v_br = store.branch(v0)
-    br_root = store.versions[v_br]
-    br_ids = _collect_node_ids(br_root)
+    br_ids = collect_node_ids(store.versions[v_br])
     new_on_branch = len(br_ids - source_ids)
 
     assert new_on_branch == 0
@@ -339,7 +338,9 @@ def write_csv(filepath, fieldnames, rows):
     """Write rows to a CSV file with explicit headers."""
     filepath.parent.mkdir(parents=True, exist_ok=True)
     with open(filepath, mode="w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer = csv.DictWriter(
+            handle, fieldnames=fieldnames, lineterminator="\n"
+        )
         writer.writeheader()
         writer.writerows(rows)
 

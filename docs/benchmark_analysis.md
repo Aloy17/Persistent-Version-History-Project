@@ -107,18 +107,18 @@ All benchmarks were executed on **Python 3.13.14** (recorded directly in the ben
 
 | Size & Order | Approach | `create_version` ($\mu\text{s}$) | `update_existing` ($\mu\text{s}$) | `branch_no_update` ($\mu\text{s}$) | `read_existing` ($\mu\text{s}$) | `retrieve_all` ($\mu\text{s}$) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| 100 shuffled | `FullCopyStore` | 0.188 | 0.230 | 0.200 | 0.054 | 0.195 |
-| 100 shuffled | `PersistentBSTStore` | 210.753 | 1.214 | 0.082 | 0.138 | 4.749 |
-| 100 sorted | `FullCopyStore` | 0.162 | 0.194 | 0.188 | 0.055 | 0.204 |
-| 100 sorted | `PersistentBSTStore` | 1357.999 | 15.287 | 0.086 | 1.141 | 4.762 |
-| 250 shuffled | `FullCopyStore` | 0.265 | 0.301 | 0.311 | 0.062 | 0.398 |
-| 250 shuffled | `PersistentBSTStore` | 685.353 | 2.455 | 0.088 | 0.250 | 12.421 |
-| 250 sorted | `FullCopyStore` | 0.268 | 0.302 | 0.314 | 0.062 | 0.441 |
-| 250 sorted | `PersistentBSTStore` | 8747.017 | 38.886 | 0.086 | 2.953 | 11.798 |
-| 500 shuffled | `FullCopyStore` | 0.452 | 0.518 | 0.483 | 0.058 | 0.714 |
-| 500 shuffled | `PersistentBSTStore` | 1536.887 | 2.492 | 0.084 | 0.232 | 26.212 |
-| 500 sorted | `FullCopyStore` | 0.458 | 0.489 | 0.482 | 0.057 | 0.682 |
-| 500 sorted | `PersistentBSTStore` | 36347.113 | 82.404 | 0.091 | 5.458 | 24.556 |
+| 100 shuffled | `FullCopyStore` | 0.180 | 0.165 | 0.161 | 0.037 | 0.197 |
+| 100 shuffled | `PersistentBSTStore` | 214.225 | 1.274 | 0.056 | 0.104 | 4.768 |
+| 100 sorted | `FullCopyStore` | 0.151 | 0.165 | 0.149 | 0.032 | 0.165 |
+| 100 sorted | `PersistentBSTStore` | 1377.985 | 15.702 | 0.055 | 1.071 | 4.735 |
+| 250 shuffled | `FullCopyStore` | 0.298 | 0.288 | 0.256 | 0.033 | 0.426 |
+| 250 shuffled | `PersistentBSTStore` | 684.530 | 2.492 | 0.051 | 0.224 | 12.298 |
+| 250 sorted | `FullCopyStore` | 0.265 | 0.259 | 0.281 | 0.038 | 0.417 |
+| 250 sorted | `PersistentBSTStore` | 8813.854 | 39.313 | 0.052 | 2.718 | 11.709 |
+| 500 shuffled | `FullCopyStore` | 0.432 | 0.474 | 0.466 | 0.033 | 0.665 |
+| 500 shuffled | `PersistentBSTStore` | 1536.841 | 2.521 | 0.050 | 0.224 | 26.171 |
+| 500 sorted | `FullCopyStore` | 0.430 | 0.455 | 0.440 | 0.033 | 0.634 |
+| 500 sorted | `PersistentBSTStore` | 36377.281 | 80.811 | 0.056 | 5.330 | 24.266 |
 
 ![Runtime Comparison for update_existing](../benchmarks/results/plots/update_runtime_comparison.png)
 
@@ -126,10 +126,10 @@ All benchmarks were executed on **Python 3.13.14** (recorded directly in the ben
 
 **Key Runtime Observations:**
 
-1. **Constant-Factor Effect (C vs. Python):** At 500 shuffled keys, `FullCopyStore` completes `update_existing` in **0.518 µs**, whereas `PersistentBSTStore` takes **2.492 µs** even though the BST only copies 8 nodes. This happens because `dict.copy()` is implemented in optimized C as a contiguous memory copy, whereas `PersistentBSTStore` executes recursive Python method calls and instantiates frozen `@dataclass` objects.
-2. **Impact of Tree Skew:** At 500 sorted keys, `PersistentBSTStore` `update_existing` jumps to **82.404 µs** (and `read_existing` jumps from **0.232 µs** to **5.458 µs**) because the BST height grows to **499**, forcing 251 recursive frames and node allocations.
-3. **O(1) No-Update Branching:** `PersistentBSTStore` `branch_no_update` remains flat at **0.082–0.091 µs** across every size and order—faster than `FullCopyStore` (`0.188–0.483 µs`), which still must copy the entire dictionary.
-4. **Expensive Initial Construction:** `PersistentBSTStore` `create_version` takes **1,536.887 µs** (500 shuffled) and **36,347.113 µs** (500 sorted) because it inserts all $k$ keys sequentially via `_update_node`, exhibiting $O(k \log k)$ vs. $O(k^2)$ growth.
+1. **Constant-Factor Effect (C vs. Python):** At 500 shuffled keys, `FullCopyStore` completes `update_existing` in **0.474 µs**, whereas `PersistentBSTStore` takes **2.521 µs** even though the BST only copies 8 nodes. This happens because `dict.copy()` is implemented in optimized C as a contiguous memory copy, whereas `PersistentBSTStore` executes recursive Python method calls and instantiates frozen `@dataclass` objects.
+2. **Tree Skew Impact:** At 500 sorted keys, `PersistentBSTStore` `update_existing` jumps to **80.811 µs** (and `read_existing` jumps from **0.224 µs** to **5.330 µs**) because the BST height grows to **499**, forcing 251 recursive frames and node allocations.
+3. **O(1) No-Update Branching:** `PersistentBSTStore` `branch_no_update` remains flat at **0.050–0.056 µs** across every size and order—faster than `FullCopyStore` (`0.149–0.466 µs`), which still must copy the entire dictionary.
+4. **Expensive Initial Construction:** `PersistentBSTStore` `create_version` takes **1,536.841 µs** (500 shuffled) and **36,377.281 µs** (500 sorted) because it inserts all $k$ keys sequentially via `_update_node`, exhibiting $O(k \log k)$ vs. $O(k^2)$ growth.
 
 ### 5.2 Memory and Structural Sharing Results
 

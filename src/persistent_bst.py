@@ -14,32 +14,20 @@ class Node:
 
 
 class PersistentBSTStore:
-    """Store configuration versions as immutable BST roots using path copying.
-    """
+    """Store configuration versions as immutable BST roots via path copying."""
 
     def __init__(self):
         """Initialize an empty persistent version store."""
         self.versions = {}
         self.next_version_id = 0
 
-    def _get_root(self, version_id):
-        """Return the BST root for version_id or raise KeyError."""
-        if version_id not in self.versions:
-            raise KeyError(f"Invalid version ID: {version_id}")
-        return self.versions[version_id]
-
-    def _save_version(self, root):
-        """Store a BST root under the next sequential version ID."""
-        version_id = self.next_version_id
-        self.versions[version_id] = root
-        self.next_version_id += 1
-        return version_id
-
     def _update_node(self, node, key, value):
         """Return a new BST root with key set to value via path copying."""
         if node is None:
             return Node(key=key, value=value)
 
+        # Create a new node along the changed path so older versions keep
+        # their original nodes untouched, and reuse the unchanged subtree.
         if key == node.key:
             return Node(
                 key=key,
@@ -71,21 +59,34 @@ class PersistentBSTStore:
         if initial_config is not None:
             for key, value in initial_config.items():
                 root = self._update_node(root, key, value)
-        return self._save_version(root)
+
+        version_id = self.next_version_id
+        self.versions[version_id] = root
+        self.next_version_id += 1
+        return version_id
 
     def update(self, version_id, key, value):
         """Create a new version by updating one key via path copying."""
-        root = self._get_root(version_id)
-        new_root = self._update_node(root, key, value)
-        return self._save_version(new_root)
+        if version_id not in self.versions:
+            raise KeyError(f"Invalid version ID: {version_id}")
+
+        new_root = self._update_node(self.versions[version_id], key, value)
+
+        new_version_id = self.next_version_id
+        self.versions[new_version_id] = new_root
+        self.next_version_id += 1
+        return new_version_id
 
     def retrieve(self, version_id):
         """Return a sorted dictionary of all key-value pairs in version_id."""
-        root = self._get_root(version_id)
+        if version_id not in self.versions:
+            raise KeyError(f"Invalid version ID: {version_id}")
+
         result = {}
         stack = []
-        current = root
+        current = self.versions[version_id]
 
+        # Iterative in-order traversal collects keys in sorted order.
         while current is not None or stack:
             while current is not None:
                 stack.append(current)
@@ -97,19 +98,28 @@ class PersistentBSTStore:
         return result
 
     def branch(self, source_version_id, key=None, value=None):
-        """Create a new branch from source_version_id with an optional
-        update.
-        """
-        source_root = self._get_root(source_version_id)
+        """Create a new branch from source_version_id with an optional edit."""
+        if source_version_id not in self.versions:
+            raise KeyError(f"Invalid version ID: {source_version_id}")
+
+        source_root = self.versions[source_version_id]
         if key is None:
+            # Safe to reuse the exact root because all nodes are immutable.
             new_root = source_root
         else:
             new_root = self._update_node(source_root, key, value)
-        return self._save_version(new_root)
+
+        new_version_id = self.next_version_id
+        self.versions[new_version_id] = new_root
+        self.next_version_id += 1
+        return new_version_id
 
     def read(self, version_id, key):
         """Search iteratively for key in version_id and return its value."""
-        current = self._get_root(version_id)
+        if version_id not in self.versions:
+            raise KeyError(f"Invalid version ID: {version_id}")
+
+        current = self.versions[version_id]
         while current is not None:
             if key == current.key:
                 return current.value
